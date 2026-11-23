@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from BasicMQWDesign import design_default
 from gain import calculate_gain_spectrum, spectrum_to_rows
@@ -22,7 +23,7 @@ def test_gain_spectrum_schema_and_finite_values() -> None:
     spectrum, terms = calculate_gain_spectrum(
         profile,
         subbands,
-        carrier_density_cm3=2.0e18,
+        carrier_density_cm3=1.5e17,
         energy_points=80,
     )
     rows = spectrum_to_rows(spectrum)
@@ -44,6 +45,13 @@ def test_gain_spectrum_schema_and_finite_values() -> None:
     assert np.isfinite(spectrum.peak_tm_gain_cm)
 
 
+def test_gain_rejects_density_above_k_grid_capacity() -> None:
+    profile, subbands = _small_subbands()
+
+    with pytest.raises(ValueError, match="electron sheet density.*k-grid capacity"):
+        calculate_gain_spectrum(profile, subbands, carrier_density_cm3=2.0e18)
+
+
 def test_higher_density_increases_peak_te_gain() -> None:
     profile, subbands = _small_subbands()
     low_density, _ = calculate_gain_spectrum(
@@ -55,7 +63,7 @@ def test_higher_density_increases_peak_te_gain() -> None:
     high_density, _ = calculate_gain_spectrum(
         profile,
         subbands,
-        carrier_density_cm3=3.0e17,
+        carrier_density_cm3=1.5e17,
         energy_points=80,
     )
 

@@ -32,6 +32,8 @@ from BasicMQWDesign import (
     strain_shifts_001,
 )
 
+DEFAULT_KT_MAX_NM = 0.75
+
 
 @dataclass(frozen=True)
 class MQWProfile:
@@ -300,7 +302,7 @@ def solve_valence_kp_states(
 def solve_kp_subbands(
     design: DesignDict,
     dz_nm: float = 0.10,
-    kt_max_nm: float = 0.12,
+    kt_max_nm: float = DEFAULT_KT_MAX_NM,
     kt_points: int = 31,
     electron_states: int = 2,
     hole_states: int = 4,

@@ -126,12 +126,18 @@ def spectrum_rmse(
     reference_rows: list[dict[str, float]],
     polarization: Polarization = "TE",
 ) -> float:
+    """Compare reference samples within the predicted wavelength range."""
+    _, predicted_wavelength, predicted_gain = _arrays(predicted_rows, polarization)
     _, reference_wavelength, reference_gain = _arrays(reference_rows, polarization)
-    predicted_at_reference = np.array(
-        [
-            gain_at_wavelength(predicted_rows, float(wavelength), polarization)
-            for wavelength in reference_wavelength
-        ],
-        dtype=float,
+    order = np.argsort(predicted_wavelength)
+    predicted_wavelength = predicted_wavelength[order]
+    overlap = (reference_wavelength >= predicted_wavelength[0]) & (
+        reference_wavelength <= predicted_wavelength[-1]
     )
-    return float(np.sqrt(np.mean((predicted_at_reference - reference_gain) ** 2)))
+    if not np.any(overlap):
+        raise ValueError("RMSE requires reference samples within the predicted wavelength range")
+
+    predicted_at_reference = np.interp(
+        reference_wavelength[overlap], predicted_wavelength, predicted_gain[order]
+    )
+    return float(np.sqrt(np.mean((predicted_at_reference - reference_gain[overlap]) ** 2)))

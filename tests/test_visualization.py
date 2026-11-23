@@ -25,7 +25,7 @@ def _small_result():
     spectrum, _ = calculate_gain_spectrum(
         profile,
         subbands,
-        carrier_density_cm3=2.0e18,
+        carrier_density_cm3=1.5e17,
         energy_points=40,
     )
     return profile, subbands, spectrum_to_rows(spectrum)

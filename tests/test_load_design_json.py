@@ -1,6 +1,5 @@
 """Tests for load_design_json and --design-json CLI integration."""
 
-import csv
 import json
 import subprocess
 import sys

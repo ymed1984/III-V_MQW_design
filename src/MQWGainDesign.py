@@ -12,7 +12,7 @@ from BasicMQWDesign import design_default, load_design_input, load_design_json
 from calibration import calibration_summary, load_calibration, resolve_calibration
 from gain import calculate_gain_spectrum, gain_summary_dict, spectrum_to_rows
 from json_utils import json_safe
-from kp_solver import solve_kp_subbands, subband_summary
+from kp_solver import DEFAULT_KT_MAX_NM, solve_kp_subbands, subband_summary
 from spectrum_io import write_rows_csv
 from visualization import (
     plot_band_diagram,
@@ -48,7 +48,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--carrier-density-cm3", type=float, default=2.0e18)
     ap.add_argument("--temperature", type=float, default=300.0)
     ap.add_argument("--dz-nm", type=float, default=0.10)
-    ap.add_argument("--kt-max-nm", type=float, default=0.35)
+    ap.add_argument("--kt-max-nm", type=float, default=DEFAULT_KT_MAX_NM)
     ap.add_argument("--kt-points", type=int, default=31)
     ap.add_argument("--electron-states", type=int, default=2)
     ap.add_argument("--hole-states", type=int, default=4)

@@ -54,10 +54,25 @@ def _solve_fermi_level(
     energies_by_k: list[list[float]],
     target_density_cm2: float,
     kbt_eV: float,
+    carrier: str,
 ) -> float:
+    band_count = min(map(len, energies_by_k))
+    capacity_cm2 = (
+        band_count * float(np.trapezoid(kt_nm, kt_nm)) / np.pi * NM2_TO_CM2
+    )
+    if target_density_cm2 >= capacity_cm2:
+        raise ValueError(
+            f"Target {carrier} sheet density {target_density_cm2:.3g} cm^-2 "
+            f"reaches or exceeds the k-grid capacity of {capacity_cm2:.3g} cm^-2. "
+            f"Use a larger positive --kt-max-nm with at least two --kt-points, "
+            f"more {carrier} states, or a lower carrier density."
+        )
+
     flat = np.array([energy for row in energies_by_k for energy in row], dtype=float)
-    lo = float(np.min(flat) - 1.0)
-    hi = float(np.max(flat) + 1.0)
+    # At the lowest and highest energies, this shift brackets the target filling.
+    shift = kbt_eV * (np.log(target_density_cm2) - np.log(capacity_cm2 - target_density_cm2))
+    lo = float(np.min(flat) + shift)
+    hi = float(np.max(flat) + shift)
     for _ in range(120):
         mid = 0.5 * (lo + hi)
         density = _integrate_density_cm2(kt_nm, energies_by_k, mid, kbt_eV)
@@ -140,10 +155,10 @@ def calculate_gain_spectrum(
     line_shape: str = "lorentzian",
     gain_scale_cm: float = 2400.0,
 ) -> tuple[GainSpectrum, list[dict[str, float]]]:
-    if carrier_density_cm3 <= 0:
-        raise ValueError("carrier_density_cm3 must be positive")
-    if temperature_K <= 0:
-        raise ValueError("temperature_K must be positive")
+    if not np.isfinite(carrier_density_cm3) or carrier_density_cm3 <= 0:
+        raise ValueError("carrier_density_cm3 must be finite and positive")
+    if not np.isfinite(temperature_K) or temperature_K <= 0:
+        raise ValueError("temperature_K must be finite and positive")
     if energy_points < 2:
         raise ValueError("energy_points must be at least 2")
     kbt = KB_EV_K * temperature_K
@@ -151,8 +166,8 @@ def calculate_gain_spectrum(
 
     e_energies = [[state.energy_eV for state in row] for row in subbands.electron]
     h_energies = [[state.energy_eV for state in row] for row in subbands.valence]
-    ef_e = _solve_fermi_level(subbands.kt_nm, e_energies, target_sheet_cm2, kbt)
-    ef_h = _solve_fermi_level(subbands.kt_nm, h_energies, target_sheet_cm2, kbt)
+    ef_e = _solve_fermi_level(subbands.kt_nm, e_energies, target_sheet_cm2, kbt, "electron")
+    ef_h = _solve_fermi_level(subbands.kt_nm, h_energies, target_sheet_cm2, kbt, "hole")
 
     terms = _transition_terms(profile, subbands)
     transition_energies = np.array([term["transition_energy_eV"] for term in terms])
@@ -165,10 +180,7 @@ def calculate_gain_spectrum(
     gain_tm = np.zeros_like(energy)
 
     kt = subbands.kt_nm
-    if len(kt) == 1:
-        weights = np.array([kt[0] if kt[0] > 0 else 1.0], dtype=float)
-    else:
-        weights = np.gradient(kt) * kt
+    weights = np.gradient(kt) * kt
 
     for term in terms:
         k_index = int(np.argmin(np.abs(kt - term["kt_nm"])))

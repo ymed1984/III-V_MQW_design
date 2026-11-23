@@ -290,7 +290,7 @@ CLI で明示した値は校正ファイルより優先され、最終的に使�
 | `--eg-offset-well-eV` | 井戸層バンドギャップ補正 [eV] | `0` |
 | `--eg-offset-barrier-eV` | 障壁層バンドギャップ補正 [eV] | `0` |
 | `--dz-nm` | z 方向差分グリッド [nm] | `0.10` |
-| `--kt-max-nm` | 面内波数 sweep 上限 [nm^-1] | `0.35` |
+| `--kt-max-nm` | 面内波数 sweep 上限 [nm^-1] | `0.75` |
 | `--kt-points` | 面内波数点数 | `31` |
 | `--broadening-eV` | スペクトル線幅 FWHM [eV] | `0.030` |
 | `--line-shape` | `lorentzian` または `gaussian` | `lorentzian` |
@@ -301,6 +301,8 @@ CLI で明示した値は校正ファイルより優先され、最終的に使�
 
 出力 CSV には `energy_eV`, `wavelength_nm`, `gain_TE_cm-1`, `gain_TM_cm-1` が保存されます。
 追加プロットは、バンド端、波動関数の閉じ込め、サブバンド分散の妥当性確認に使います。
+指定キャリア密度が面内波数範囲とサブバンド数で表現できる上限に達すると、ゲイン計算はエラーになります。
+その場合は `--kt-max-nm` や該当する `--electron-states` / `--hole-states` を増やすか、キャリア密度を下げてください。
 
 ### ゲインピークの sweep グラフ
 
@@ -424,6 +426,7 @@ uv run python -B src/CompareSpectrum.py \
 ```
 
 波長範囲を限定する場合は `--wavelength-min-nm` と `--wavelength-max-nm` を指定します。
+RMSE は予測波長範囲内にある基準データ点で計算します。該当する点がない場合、外部比較と参照付き sweep はエラーになります。
 出力 JSON には TE/TM ごとの predicted / reference 指標、delta、`rmse_gain_cm` が保存されます。
 
 ## 主な引数

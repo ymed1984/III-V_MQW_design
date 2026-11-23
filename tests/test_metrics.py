@@ -27,8 +27,20 @@ def test_gain_at_wavelength_interpolates() -> None:
     assert gain == pytest.approx(20.0)
 
 
-def test_spectrum_rmse_zero_for_identical_rows() -> None:
-    assert spectrum_rmse(_rows(), _rows(), "TE") == pytest.approx(0.0)
+def test_spectrum_rmse_uses_only_overlapping_reference_samples() -> None:
+    reference = _rows()
+    reference[0]["gain_TE_cm-1"] = 1000.0
+    reference[2]["gain_TE_cm-1"] = 25.0
+
+    assert spectrum_rmse(_rows()[1:4], reference, "TE") == pytest.approx(5.0 / 3.0**0.5)
+
+
+def test_spectrum_rmse_rejects_disjoint_wavelength_ranges() -> None:
+    rows = _rows()
+    reference = [{**row, "gain_TE_cm-1": 10.0} for row in rows[2:]]
+
+    with pytest.raises(ValueError, match="reference samples within the predicted wavelength range"):
+        spectrum_rmse(rows[:2], reference, "TE")
 
 
 def test_fwhm_returns_nan_for_non_positive_peak() -> None:
