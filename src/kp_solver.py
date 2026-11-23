@@ -123,10 +123,10 @@ def _normalize(psi: np.ndarray, dz_nm: float) -> np.ndarray:
     return psi / norm
 
 
-def _lowest_eigenpairs(hamiltonian, n_states: int) -> tuple[np.ndarray, np.ndarray]:
+def _lowest_eigenpairs(hamiltonian, n_states: int, sigma_eV: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     k = min(n_states, max(1, hamiltonian.shape[0] - 2))
     try:
-        return eigsh(hamiltonian, k=k, sigma=0.0, which="LM", tol=1e-9, maxiter=20000)
+        return eigsh(hamiltonian, k=k, sigma=sigma_eV, which="LM", tol=1e-9, maxiter=20000)
     except ArpackNoConvergence as exc:
         if (
             exc.eigenvalues is not None
@@ -137,7 +137,9 @@ def _lowest_eigenpairs(hamiltonian, n_states: int) -> tuple[np.ndarray, np.ndarr
         return eigsh(hamiltonian, k=k, which="SA", tol=1e-8, maxiter=40000)
 
 
-def build_profile_from_design(design: DesignDict, dz_nm: float = 0.10) -> MQWProfile:
+def build_profile_from_design(
+    design: DesignDict, dz_nm: float = 0.10, *, outer_barrier_nm: float | None = None,
+) -> MQWProfile:
     if dz_nm <= 0:
         raise ValueError("dz_nm must be positive")
     well = material_from_dict(design["well"])
@@ -148,6 +150,7 @@ def build_profile_from_design(design: DesignDict, dz_nm: float = 0.10) -> MQWPro
         int(design["wells"]),
         float(design["well_nm"]),
         float(design["barrier_nm"]),
+        outer_barrier_nm=outer_barrier_nm,
     )
     total_nm = sum(thickness for _, thickness in stack)
     n = int(np.ceil(total_nm / dz_nm)) + 1
@@ -219,13 +222,14 @@ def solve_scalar_states(
     n_states: int,
     kt_nm: float = 0.0,
     mass_xy: np.ndarray | None = None,
+    sigma_eV: float = 0.0,
 ) -> list[ScalarState]:
     if n_states < 1:
         return []
     hamiltonian = _scalar_hamiltonian(
         potential_eV, mass_z, dz_nm, kt_nm=kt_nm, mass_xy=mass_xy
     )
-    vals, vecs = _lowest_eigenpairs(hamiltonian, n_states)
+    vals, vecs = _lowest_eigenpairs(hamiltonian, n_states, sigma_eV)
     order = np.argsort(vals)
     states = []
     for idx in order:
@@ -242,6 +246,7 @@ def solve_valence_kp_states(
     profile: MQWProfile,
     kt_nm: float,
     n_states: int,
+    sigma_eV: float = 0.0,
 ) -> list[ValenceState]:
     if n_states < 1:
         return []
@@ -265,7 +270,7 @@ def solve_valence_kp_states(
     mix = np.sqrt(3.0) * HBAR2_OVER_2M0_EV_NM2 * profile.gamma2 * kt_nm * kt_nm
     coupling = diags(mix, offsets=0, format="csr")
     hamiltonian = bmat([[hh, coupling], [coupling, lh]], format="csr")
-    vals, vecs = _lowest_eigenpairs(hamiltonian, n_states)
+    vals, vecs = _lowest_eigenpairs(hamiltonian, n_states, sigma_eV)
     order = np.argsort(vals)
     n_grid = len(profile.z_nm)
     states: list[ValenceState] = []

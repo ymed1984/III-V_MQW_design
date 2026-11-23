@@ -42,6 +42,30 @@ O-band（1.31 µm 付近）および C-band（1.55 µm 付近）の SOA / LD 活
 | `src/json_utils.py` | NumPy 配列等の JSON シリアライズヘルパー |
 | `src/visualization.py` | ゲイン、バンド図、波動関数、サブバンド分散、sweep summary の描画 |
 
+## 1300 nm EAM の TE 吸収と消光比
+
+`src/MQWEAMDesign.py` は 300 K、弱い入射光、一様電界を仮定し、MQW 全体の電界下のサブバンドから TE/TM 吸収を計算します。材料・ひずみに基づくバンド端に静電ポテンシャルを加え、閉じ込め状態の光学遷移を面内波数で積分します。励起子は遷移端の下に置いたガウス型共鳴で近似します。計算式、実装との対応、1260–1360 nm の再現例は [EAM の物理モデルと計算実装](docs/eam_physics.md) に、今後の拡張は [EAM 設計計画](EAM_design.md) にまとめています。
+
+電界を直接指定する例です。既存の計算済み構造は `--design-json` でも読み込めます。
+
+```bash
+uv run python -B src/MQWEAMDesign.py --design-input tests/fixtures/ingaasp_oband_input.json \
+  --fields-kv-cm 0 30 60 --out-dir out/eam_fields
+```
+
+端子電圧から評価する例です。内蔵電位 1 V と有効空乏層厚 400 nm は試算用の仮定です。井戸幅を変更する間、この例では同じ電圧–電界換算を使います。
+
+```bash
+uv run python -B src/MQWEAMDesign.py --design-input tests/fixtures/ingaasp_oband_input.json \
+  --well-widths-nm 5.5 6 6.5 --vbi-V 1 --depletion-nm 400 --out-dir out/eam_example
+```
+
+- **電圧と電界**。既定は DC −0.75 V、1.5 Vpp。動的 ER は 0 V と −1.5 V の定常透過率比、静的 ER は −0.75 V と −5 V の比です。一様空乏層の換算では電界を +z 向きとします。測定や接合計算から符号付き電界が分かる場合は、`--vf-csv` に `voltage_V,field_kV_cm` の表を渡します。表の範囲外の電圧は未評価になります。
+- **吸収の校正**。既定の吸収は井戸総厚で規格化した任意単位です。励起子束縛エネルギー、共鳴の等価幅、線幅 FWHM はそれぞれ `--binding-meV`、`--exciton-weight-meV`、`--fwhm-meV` で設定します。既定の 7、10、12 meV は試算用です。同じ条件で実測材料吸収などに合わせた係数を使う場合は、`--calibration` に JSON を渡します。必須キーは校正出典 `source`、モデル値を cm⁻¹ に換算する正の乗数 `scale_cm`、符号付き電界の適用下限・上限 `field_min_kv_cm` と `field_max_kv_cm` です。
+- **デバイス評価**。校正済み吸収と井戸領域の光閉じ込め係数 `--gamma` を指定すると、消光量と ON 時伝搬損失を dB/mm で出力します。`--length-um` で dB 値を計算し、`--background-loss-cm` で共通の背景伝搬損失 [cm⁻¹] を加算できます。目標値、数値格子、採用状態数などの指定は `--help` を参照してください。
+- **出力**。`te_absorption.png` は電界別の TE 吸収曲線と 1300 nm の評価点、`spectrum.csv` は TE/TM スペクトル、`summary.json` は動作点、1300 nm の吸収差、ER・IL、準位と局在の診断を収録します。井戸幅掃引では各候補の出力と `candidates.csv` を生成します。
+- **適用範囲**。井戸内確率 50% 以上かつ両端の境界領域にある確率が 5% 未満の状態を使い、各井戸の電子・正孔状態の不足を検出します。−5 V では外側障壁の計算厚を 25% 増し、1300 nm でどちらかの偏光の吸収変化が 10% を超える点も未評価にします。これらは数値上の判定基準です。実デバイスへの適用には電界別スペクトル・接合 I–V による検証が必要です。バルク FK、開放境界へのトンネル脱出、高速回路応答はモデルの対象外です。
+
 ## 注意
 
 このプログラムは一次設計用の簡易ツールです。
