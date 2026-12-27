@@ -1,18 +1,16 @@
-# III-V MQW 設計・簡易 k.p ゲイン計算で実施している物理計算の詳細
+# III-V MQW の材料・準位・ゲイン計算と EAM への適用
 
-この文書は、`src/BasicMQWDesign.py` が InP 基板上の InGaAsP または AlGaInAs 多重量子井戸
-（MQW: multiple quantum well）活性層を一次設計するために、物理的に何を計算しているかを説明する。
-また、`src/MQWGainDesign.py`、`src/MQWGainSweep.py`、`src/FitCalibration.py`、`src/CompareSpectrum.py`
-で追加された簡易 k.p 材料ゲイン計算、校正、可視化、fit、外部スペクトル比較の扱いも説明する。
-実行方法やコマンドライン引数の説明は README を参照せよ。
-ここでは計算内容、仮定、近似、出力値の物理的意味に関して説明する。
+この文書では、InP 基板上の InGaAsP と AlGaInAs に共通する材料補間、ひずみ、閉じ込め準位、ゲイン計算の仮定を説明する。目的に応じて結果の意味が変わる。
 
-本プログラムは、O-band（1.31 µm 付近）および C-band（1.55 µm 付近）を含む InP 系 SOA / LD 活性層を対象とした簡易設計ツールである。
-既定設定は O-band 向けだが、組成パラメータ（モル分率またはひずみターゲット）を変更することで C-band やその他の波長帯の MQW 設計にも対応する。
-組成は JSON ファイル（`--design-input`）でモル分率を直接指定でき、その場合ひずみは自動算出される。
-詳細は [design_input.md](design_input.md) を参照。
-厳密な 6x6 / 8x8 k.p 計算、自己無撞着 Poisson-Schrödinger 計算、利得スペクトル計算そのものを置き換えるものではない。
-目的は、次のような量を短時間で見積もり、Lumerical MQW ソルバなどへ渡す初期構造を作ることである。
+| 目的 | 主な計算 | 結果の読み方 |
+|---|---|---|
+| 構造の一次設計 | [BasicMQWDesign.py](../src/BasicMQWDesign.py) | 無電界の単一井戸の e1–HH1・e1–LH1 遷移と、MQW 全体のひずみバランスを見積もる |
+| SOA・LD の材料ゲイン | [MQWGainDesign.py](../src/MQWGainDesign.py) | 複数井戸のサブバンドと注入キャリアの占有率から TE/TM ゲインを求める |
+| EAM の電界吸収 | [MQWEAMDesign.py](../src/MQWEAMDesign.py) | 弱いプローブ光で電圧・電界別の TE/TM 吸収を求める。開放境界ではトンネル脱出寿命も求める |
+
+[設計入力 JSON](design_input.md) · [EAM の電界・波動関数・吸収の式](eam_physics.md) · [1300 nm EAM の再計算](../EAM_design.md) · [校正ガイドライン](calibration_guideline.md) · [実行方法](../README.md)
+
+## モデルで見積もる量
 
 - InP 基板上で所望のひずみを持つ井戸層・障壁層の合金組成
 - 擬似格子整合成長した (001) 層の面内ひずみ、面直ひずみ、静水圧ひずみ
@@ -23,7 +21,9 @@
 - MQW 全体の平均ひずみ、ひずみ厚み積、簡易臨界膜厚
 - Lumerical 用 MQW 入力スクリプトに必要な層厚、材料、ひずみ情報
 - 簡易 k.p サブバンド分散と TE/TM 材料ゲインスペクトル
-- 校正 JSON を用いた band offset、線幅、gain scale の再現可能な適用
+- EAM の層別電界、準束縛状態のエネルギーと脱出幅、TE/TM 吸収スペクトル
+- 電界依存の e1–HH1 励起子による TE 吸収、実測透過率で校正した導波路の IL と準静的な ER
+- 材料ゲイン用の校正 JSON によるバンドオフセット・線幅・ゲイン倍率の設定
 - peak、FWHM、RMSE などのスペクトル指標
 - Lumerical / 実測などの外部基準スペクトルとの比較
 - バンド図、波動関数、サブバンド分散、sweep summary の可視化
@@ -32,13 +32,20 @@
 
 現行のコードは、役割ごとに次のように分かれている。
 
-| file | role |
+| 実装ファイル | 役割 |
 | --- | --- |
 | `BasicMQWDesign.py` | 材料補間、組成逆算、ひずみ、有限井戸準位、遷移波長、Lumerical `.lsf` 出力 |
 | `CriticalFilmStress.py` | 単層の膜応力、応力厚み積、簡易臨界膜厚 |
 | `kp_solver.py` | MQW z-grid 展開、スカラー伝導帯、2x2 HH/LH k.p ブロック、`k_t` sweep |
+| `MQWEAMDesign.py` | EAM の動作点、吸収校正、導波路換算、電圧・電界・井戸幅の掃引 |
+| `eam_junction.py` | InP 空乏近似による電圧分配と層別の電界 |
+| `eam_open.py` | 開放境界の波動関数とスペクトル関数、トンネル脱出寿命、TE/TM 吸収 |
+| [eam_exciton.py](../src/eam_exciton.py) | 直接励起子の面内変分計算、光学遷移強度の比例量、独立トンネル解離幅と TE 共鳴線 |
+| [CalibrateEAMSpectrum.py](../src/CalibrateEAMSpectrum.py) | 透過率の複数波長同時校正と 1300 nm を除いた検証 |
+| [CalibrateEAM.py](../src/CalibrateEAM.py) | 1300 nm 単独校正、駆動両端の IL から ER を求める共通処理 |
+| `eam.py` | 有限領域での閉じ込め状態の吸収、電界間の状態追跡 |
 | `gain.py` | 擬フェルミ準位、TE/TM 遷移強度、線幅畳み込み、材料ゲインスペクトル |
-| `calibration.py` | 校正 JSON の読み込み、検証、CLI override 解決、出力 summary |
+| `calibration.py` | 材料ゲイン用の校正 JSON の読み込み、検証、CLI override 解決、出力 summary |
 | `MQWGainDesign.py` | 単一設計の k.p ゲイン計算 CLI |
 | `MQWGainSweep.py` | 設計値または校正値の sweep CLI |
 | `metrics.py` | peak、FWHM、指定波長 gain、スペクトル RMSE などの指標計算 |
@@ -54,7 +61,7 @@
 | 機能 | 説明 |
 | --- | --- |
 | `--design-input` | 井戸・障壁のモル分率・層厚を記述した JSON を読み込んで `design_default()` を呼ぶ。詳細は [design_input.md](design_input.md) 参照 |
-| `--design-json` | `BasicMQWDesign.py` の計算済み出力 JSON（DesignDict）を直接読み込み、構造計算をスキップしてゲイン計算へ進む |
+| `--design-json` | `BasicMQWDesign.py` の計算済み出力 JSON（DesignDict）を直接読み込み、同じ材料定数と積層をゲイン計算や EAM 計算で再利用する |
 
 ## 0.2 k.p ゲイン計算の位置づけ
 
@@ -70,7 +77,7 @@
 - キャリア密度からの電子・正孔擬フェルミ準位の数値解
 - Lorentzian または Gaussian 線幅による TE/TM ゲインスペクトル
 
-簡素貸したモデルであり、以下は想定していない。そのため、あくまで参考のために用いる用途である。
+ゲイン計算では、次の効果や校正はモデルの範囲外である。
 
 - 6x6 / 8x8 k.p の split-off band / conduction-valence coupling
 - 自己無撞着 Poisson-Schrödinger
@@ -81,7 +88,7 @@
 したがって、`MQWGainDesign.py` の絶対ゲイン値は `--gain-scale-cm` で校正する前提のスクリーニング値である。
 ピーク波長、TE/TM の相対傾向、井戸幅・ひずみ・キャリア密度 sweep の比較を主目的に使う。
 
-## 0.3 校正、sweep、可視化、fit の位置づけ
+## 0.3 ゲイン計算の校正、掃引、可視化、フィット
 
 `calibration.py` は、校正 JSON から次の値を読み込む。
 
@@ -129,7 +136,7 @@ Eg_offset_well_eV -> broadening_eV -> gain_scale_cm
 
 ## 1. 全体の計算フロー
 
-プログラムは大きく次の順序で計算する。
+手順 1〜9 は構造計算、手順 10〜12 は材料ゲイン計算に対応する。
 
 1. 井戸層と障壁層の材料系を選ぶ。
    対応している材料系は `InGaAsP` と `AlGaInAs` である。
@@ -144,6 +151,19 @@ Eg_offset_well_eV -> broadening_eV -> gain_scale_cm
 10. k.p ゲイン計算で、MQW stack を z-grid に展開し、`k_t` ごとに電子・正孔サブバンドを求める。
 11. キャリア密度から擬フェルミ準位を解き、TE/TM 遷移強度と線幅関数を使って材料ゲインスペクトルを計算する。
 12. 必要に応じて校正 JSON、sweep、可視化、fit を適用する。
+
+### 1.1 EAM の計算で追加する処理
+
+EAM は手順 1〜6 の材料定数から積層全体のポテンシャルを構築し、電界ごとに電子状態と正孔状態を解き直す。Bowers 構造では次の流れとなる。
+
+| 処理 | 物理量と計算上の意味 | 実装 |
+|---|---|---|
+| 電圧から電界を求める | InP の空乏層・両側 SCH・MQW の電圧降下の和を内蔵電位と逆バイアスの和に合わせる | [inp_depletion](../src/eam_junction.py) |
+| 高電界の状態を求める | 外向き境界条件を使い、複素極から寿命と波動関数を、井戸に射影したスペクトル関数から連続吸収を求める | [OpenBand と open_spectrum](../src/eam_open.py) |
+| 励起子を加える | e1–HH1 の束縛エネルギーと半径を変分法で求め、重なりとトンネル幅から TE の共鳴線を加える | [direct_excitons](../src/eam_exciton.py) |
+| 透過率と比較する | 共鳴と連続吸収の位置・幅を校正し、井戸吸収係数に換算。光閉じ込め係数と素子長で伝搬損失を求め、駆動両端の差を ER とする | [光学校正](calibration_guideline.md#5-波長による吸収端と線幅の同時校正) · [出力と式](eam_physics.md#縦軸とデバイス指標) |
+
+材料ゲインと EAM は同じ構造を入力できる。材料ゲインでは注入されたキャリアの占有率、EAM では弱いプローブ光に対する電界依存吸収を扱う。校正に使う観測量と JSON はそれぞれ異なる。[モデルの比較](#16-各モデルの適用範囲) · [吸収の計算例](eam_physics.md#電圧から-eril-までの計算例)
 
 ## 2. 材料パラメータ
 
@@ -166,7 +186,7 @@ Eg_offset_well_eV -> broadening_eV -> gain_scale_cm
 - `av_eV`: 価電子帯の静水圧変形ポテンシャル [eV]
 - `b_eV`: 価電子帯の一軸変形ポテンシャル [eV]
 - `C11_GPa`, `C12_GPa`: 弾性定数 [GPa]
-- `eps_static`: 静的誘電率
+- `eps_static` は静的比誘電率。電圧換算では真空の誘電率を掛けて絶対誘電率に換算する。
 
 このデータベースは、校正値ではなく、一般的な III-V 材料パラメータ表に基づくスターター値である。
 したがって、PL、XRD、Hall 測定、既知の成長実績に基づく補正を行う前の一次見積もりとして扱う必要がある。
@@ -265,13 +285,14 @@ Eg = Eg_lm(y) + [Eg_linear(y, x_Ga) - Eg_linear(y, x_Ga_lm)]
 
 ### 4.3 AlGaInAs のバンドギャップ
 
-AlGaInAs では、まず AlAs、GaAs、InAs の Γ 点バンドギャップを線形補間し、その後に pairwise bowing を引いている。
+AlGaInAs では、AlAs、GaAs、InAs の Γ 点バンドギャップを線形補間し、3 組の三元混晶のボーイングを引く。さらに、指定した四元混晶補正を加える。
 
 ```text
 Eg_bowed = Eg_linear
            - b_InGaAs z_In y_Ga
            - b_InAlAs z_In x_Al
            - b_AlGaAs x_Al y_Ga
+           + C0 x_Al y_Ga z_In
 ```
 
 プログラムで使っている bowing 係数は次である。
@@ -282,7 +303,13 @@ b_InAlAs = 0.70  eV
 b_AlGaAs = 0.127 eV
 ```
 
-これは Γ 点直接遷移を意識した簡易モデルであり、X 谷や L 谷、間接遷移、非放物性、温度依存性は明示的には扱わない。
+$z_{\rm In}=1-x_{\rm Al}-y_{\rm Ga}$ である。`eg_bowing_c0_eV` の既定値は 0 eV。[Bowers 構造](../designs/algainas_eam_1300_input.json)では $C_0=-1.17065313$ eV を使い、井戸・障壁・SCH の無ひずみギャップをそれぞれ約 30.17、38.39、32.39 meV 下げる。三元混晶の端では積 $x_{\rm Al}y_{\rm Ga}z_{\rm In}$ がゼロになる。
+
+この係数は本コードの補間式を InP 格子整合材料の測定値 1 点に合わせた値である。井戸・障壁の個別補正 `eg_offset_well_eV`、`eg_offset_barrier_eV` はこの後に加わる。同じ誤差を両方で補正しないように、校正時には各係数の出典と適用組成を記録する。[補正係数の決め方と層別の値](design_input.md#algainas-四元混晶のバンドギャップ補正)
+
+EAM の `edge_shift_meV` は光学スペクトルのエネルギー補正である。5 波長の透過率から得た +2.633 meV は、井戸・障壁・SCH の材料ギャップに加算しない。材料側の補正は電子・正孔の閉じ込めと波動関数にも影響する。[補正が作用する段階](eam_physics.md#光学遷移の補正と線幅の使い分け)
+
+この近似は Γ 点直接遷移を対象とする。X 谷や L 谷、間接遷移、非放物性、温度依存性は明示的には扱わない。
 
 ## 5. ひずみの定義と符号規約
 
@@ -437,6 +464,8 @@ dEv_lh = (1 - qc) * dEg_lh
 このモデルは非常に単純なバンドオフセット近似である。
 実際には、伝導帯端と価電子帯端の絶対位置、model-solid theory、電子親和力、界面双極子、組成依存 valence band offset などを考慮する方が望ましい。
 本プログラムでは、初期設計のために「バンドギャップ差の一定割合が伝導帯に行く」という近似を採用している。
+
+上の井戸深さは単一井戸の見積もりに使う。EAM では共通の伝導帯ポテンシャル $U_e$ から、正孔のポテンシャルを $U_{h,j}=E_{g,j}-U_e$ と置く。電子と正孔の固有値の和に材料ギャップと電界による変化が含まれるため、遷移の計算でギャップを再度加えない。[EAM のエネルギー基準](eam_physics.md#共通のエネルギー基準)
 
 ## 9. 有限量子井戸の一次元有効質量計算
 
@@ -597,6 +626,27 @@ absolute_strain_thickness_nm = sum_i (|eps_i| t_i)
 ただし、平均ひずみが 0 であっても、個々の層のひずみ、井戸数、総膜厚、成長温度、界面品質によって緩和条件は変わる。
 平均ひずみだけで結晶品質が保証されるわけではない。
 
+### 応力補償と膜厚の集計範囲
+
+(001) 面内の二軸弾性率 $M_i$ と膜応力 $\sigma_i$ は [CriticalFilmStress.py](../src/CriticalFilmStress.py) で次式から求める。
+
+$$
+M_i=C_{11,i}+C_{12,i}-2C_{12,i}^2/C_{11,i},\qquad
+\sigma_i=M_i\varepsilon_{\parallel,i},\qquad
+R=\sum_i \sigma_i t_i.
+$$
+
+応力に GPa、膜厚に nm を使うと、$R$ の単位は N/m になる。弾性率は組成によって異なるため、平均ひずみが 0 になる条件と $R=0$ の条件は一般に一致しない。圧縮を負、引張を正とする。
+
+| Bowers 構造の集計対象 | 合計膜厚 | 応力×膜厚の和 |
+|---|---:|---:|
+| 井戸 12 層 | 108 nm | −32.93 N/m |
+| 障壁 13 層 | 78 nm | +33.15 N/m |
+| MQW のみ | 186 nm | +0.22 N/m |
+| n 側・p 側 SCH を含む i 層 | 411 nm | −11.80 N/m |
+
+`design.strain_balance` は MQW のみを集計する。SCH を含む設計では `MQWEAMDesign.py` の `summary.json` に、`field_region.mqw_stress_thickness_N_m` と `field_region.stress_thickness_N_m` の両方を保存する。後者には両側の SCH が入る。[5 井戸の初期案](../designs/algainas_eam_1300_5qw_input.json)では、井戸ひずみ −1%、障壁ひずみ +0.4121% で MQW の $R$ をほぼ 0 に調整した。
+
 ## 13. Matthews-Blakeslee 臨界膜厚の簡易見積もり
 
 プログラムは、単層の格子不整合に対して Matthews-Blakeslee 型の簡易臨界膜厚を見積もる。
@@ -635,7 +685,7 @@ MQW では、圧縮層と引張層の積層、界面の転位核生成、成長�
 
 ### 14.1 AlGaInAs 既定設計
 
-AlGaInAs 系では、既定で次のような考え方を置いている。
+以下は `BasicMQWDesign.py --family algainas` の既定条件である。Bowers 構造は [12 井戸の設計入力](design_input.md#1300-nm-eam-の入力例) から組成と膜厚を指定する。
 
 - 井戸層は Al 分率を比較的低くし、狭ギャップにする。
 - 井戸層には圧縮ひずみを入れる。
@@ -678,33 +728,25 @@ InGaAsP では、量子閉じ込めによって遷移エネルギーが高くな
 ここで重要なのは、Python 側で計算している遷移波長は簡易有効質量モデルによる見積もりであり、Lumerical 側の k.p MQW 計算とはモデルの詳細が異なるという点である。
 Python 側の結果は、Lumerical に渡す初期構造を選ぶためのスクリーニング値として扱う。
 
-## 16. このプログラムが含まない物理
+SCH を指定した場合、LSF にも両側の SCH が含まれる。四元混晶補正の値はコメントに記録される。Lumerical 側の材料データベースでギャップが決まるため、比較前に各層の組成、ひずみ、バンド端を照合する。
 
-本プログラムは一次設計用なので、次の物理は明示的には含まない。
+## 16. 各モデルの適用範囲
 
-- 6x6 / 8x8 k.p による価電子帯混合
-- 面内波数 `k_parallel` 依存のサブバンド分散
-- 非放物性
-- スピン軌道分裂帯との混合
-- 自己無撞着 Poisson-Schrödinger 計算
-- キャリア注入によるバンドフィリング
-- バンドギャップ renormalization
-- 励起子効果
-- 多体効果
-- 光学利得、吸収、自然放出スペクトルの直接計算
-- TE/TM 行列要素の厳密計算
-- 界面粗さ、井戸幅揺らぎ、組成揺らぎ
-- 温度依存性
-- X 谷、L 谷、Γ-X クロスオーバーの詳細評価
-- 絶対バンドアラインメントに基づく厳密なバンドオフセット
-- piezoelectric field や built-in field
-- ドーピング、自由キャリア遮蔽、内部損失
+| 効果 | 単一井戸の構造計算 | 材料ゲイン | EAM |
+|---|---|---|---|
+| 面内波数依存性 | 面内波数ゼロ | 2×2 HH–LH 混合 | `confined` は混合あり。`open` は独立の放物線分散 |
+| 電界と空乏化 | 無電界 | 注入密度から占有率を求める | 電界直接指定または電圧換算。InP の空乏近似が選べる |
+| 光学応答 | 遷移波長の見積もり | TE/TM ゲイン | 弱いプローブ光の TE/TM 吸収。`open` の [電界依存の e1–HH1 励起子](eam_physics.md#電界依存の直接励起子) または従来の固定値モデル |
+| トンネル脱出 | 有限障壁内の染み出し | 有限領域での固有状態 | `open` は外向き波による共鳴幅と寿命を計算 |
+| 絶対強度 | 対象外 | `gain_scale_cm` | `scale_cm` と有効電界範囲。導波路換算には全井戸の光閉じ込め係数を使う |
 
-特に、偏波利得や発振/増幅スペクトルを議論するには、Python の簡易値だけで判断せず、k.p ベースの MQW ソルバで再計算する必要がある。
+共通の限界は多バンド結合（6×6 / 8×8 k.p）、非放物性、スピン軌道分裂帯、X 谷・L 谷、温度依存材料定数、絶対バンド整列の扱いである。自己無撞着な Poisson–Schrödinger 計算、自由キャリア遮蔽、電子・正孔の多体相関、界面粗さや組成揺らぎの微視的な計算は行っていない。EAM のトンネル脱出寿命から電極を含む変調帯域を直接求めることもできない。
 
 ## 17. 出力値を読むときの注意
 
-`well_strain` と `barrier_strain` は、各層単体が InP 基板に擬似格子整合したときの面内ひずみである。
+以下は構造計算の出力を扱う。EAM の電界下のエネルギーや寿命は [EAM 出力の読み方](eam_physics.md#出力ファイルと確認手順) に従う。
+
+`transition.well_strain.eps_parallel` と `transition.barrier_strain.eps_parallel` は、各層が InP 基板に擬似格子整合したときの面内ひずみである。
 負なら圧縮、正なら引張である。
 
 `dEc_eV`、`dEv_hh_eV`、`dEv_lh_eV` は、単純なバンドギャップ差分配モデルによる井戸深さである。
@@ -753,8 +795,7 @@ MQW 全体の成長可能性を保証するものではなく、過大ひずみ�
 - 厚み重み付き平均によるひずみバランス評価
 - Matthews-Blakeslee 型の単層臨界膜厚スクリーニング
 
-したがって、出力される遷移波長は「ひずみと量子閉じ込めを含めた一次近似のバンド端遷移」であり、最終的な利得ピークや実測 PL 波長そのものではない。
-この値を起点に、校正済み材料パラメータと k.p MQW 計算へ進める、という位置づけで使うのが適切である。
+単一井戸の出力は、ひずみと量子閉じ込めを含む無電界の遷移の目安である。利得ピークにはキャリアの占有率を、EAM の吸収には電圧分配、トンネル脱出、励起子と線形状を加味する。PL ピーク、吸収共鳴、変調に使う波長はそれぞれ定義が異なる。[1300 nm の電圧と吸収の例](../EAM_design.md#5-波長校正後の電界と吸収)
 
 ## 20. 使用変数と説明の対応
 
@@ -792,7 +833,7 @@ MQW 全体の成長可能性を保証するものではなく、過大ひずみ�
 | `b_eV` | 価電子帯の一軸変形ポテンシャル [eV]。HH/LH ひずみ分裂に使う。 |
 | `C11_GPa` | 弾性定数 `C11` [GPa]。面直ひずみ `eps_zz` の計算に使う。 |
 | `C12_GPa` | 弾性定数 `C12` [GPa]。面直ひずみ `eps_zz` の計算に使う。 |
-| `eps_static` | 静的誘電率。ひずみの epsilon ではない。現行の閉じ込め準位計算には直接使っていない。 |
+| `eps_static` | 静的比誘電率。EAM の電圧換算と層別電界の計算で使う。 |
 | `source_note` | 材料パラメータの由来や補間方法を記録するメモ。 |
 | `mhh_z` | (001) 成長方向の HH 有効質量。`1 / (gamma1 - 2 gamma2)`。 |
 | `mlh_z` | (001) 成長方向の LH 有効質量。`1 / (gamma1 + 2 gamma2)`。 |
@@ -807,7 +848,13 @@ MQW 全体の成長可能性を保証するものではなく、過大ひずみ�
 | `wells` / `--wells` | 井戸数。MQW スタックは `barrier / (well / barrier) x wells` として構成される。 |
 | `well_nm` / `--well-nm` | 井戸層厚 [nm]。有限井戸幅として使う。 |
 | `barrier_nm` / `--barrier-nm` | 障壁層厚 [nm]。有限井戸計算領域の左右障壁厚、および MQW スタックの障壁厚として使う。 |
-| `q_c` / `--qc` | 伝導帯オフセット比。バンドギャップ差のうち伝導帯側へ割り当てる割合。 |
+| `eg_bowing_c0_eV` / `--eg-bowing-c0-eV` | AlGaInAs 四元混晶の補正係数 [eV]。井戸、障壁、SCH に適用。 |
+| `sch` | 分離閉じ込め層。両側の厚さと共通の組成を指定。 |
+| `device.gamma_wells` / `--gamma` | EAM の光閉じ込め係数。全井戸を合計した割合。 |
+| `device.length_um` / `--length-um` | EAM 活性部の光伝搬方向の長さ [µm]。 |
+| `device.input_coupling_loss_db` / `device.output_coupling_loss_db` | Si → III-V の入力側と III-V → Si の出力側の損失 [dB]。各 0 dB が既定値。 |
+| `device.common_loss_db` | 入出力の結合損失を除く固定損失 [dB]。既定は 0 dB。文献の参照損失は [別の比較値](eam_physics.md#縦軸とデバイス指標) として出力できる。 |
+| `qc` / `--qc` | 伝導帯オフセット比。バンドギャップ差のうち伝導帯側へ割り当てる割合。 |
 | `well_strain` / `--well-strain` | 井戸層の目標面内ひずみ。負は圧縮、正は引張。 |
 | `barrier_strain` / `--barrier-strain` | 障壁層の目標面内ひずみ。負は圧縮、正は引張。 |
 | `strain_target` | 組成を逆算するときの目標面内ひずみ。`eps_static` と混同しないよう、ひずみ側はこの名前にしている。 |
@@ -883,7 +930,7 @@ MQW 全体の成長可能性を保証するものではなく、過大ひずみ�
 | --- | --- |
 | `layers` | MQW スタックを表す `(Material, thickness_nm)` のリスト。 |
 | `sum_eps_t` | `sum(eps_i t_i)`。符号付きひずみ厚み積 [nm]。 |
-| `sum_abs_eps_t` | `sum(|eps_i| t_i)`。絶対値ひずみ厚み積 [nm]。 |
+| `sum_abs_eps_t` | `sum(abs(eps_i) * t_i)`。絶対値ひずみ厚み積 [nm]。 |
 | `average_strain` | 厚み重み付き平均ひずみ。`sum_eps_t / total_nm`。 |
 | `signed_strain_thickness_nm` | 符号付きひずみ厚み積 [nm]。圧縮と引張の相殺を見る。 |
 | `absolute_strain_thickness_nm` | 絶対値ひずみ厚み積 [nm]。総ひずみ量の目安。 |

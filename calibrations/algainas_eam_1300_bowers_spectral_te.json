@@ -1,0 +1,28 @@
+{
+  "edge_shift_meV": 2.6332138634905555,
+  "fwhm_meV": 29.779950530299146,
+  "scale_cm": 380121.9852124829,
+  "reference_offset_dB": 4.975734512639649,
+  "fit_wavelengths_nm": [
+    1285,
+    1290,
+    1300,
+    1310,
+    1315
+  ],
+  "fit_count": 282,
+  "fit_IL_rmse_dB": 0.8522976744720188,
+  "field_min_kv_cm": 33.03326629409914,
+  "field_max_kv_cm": 169.81875091524165,
+  "gamma_wells": 0.24,
+  "length_um": 100,
+  "solver": "open",
+  "exciton_model": "variational",
+  "wavelength_nm": 1300,
+  "polarization": "TE",
+  "fit_voltage_step_V": 0.1,
+  "check_count": 18,
+  "check_IL_rmse_dB": 0.6852632415779751,
+  "IL_rmse_1300nm_dB": 0.70393335291911,
+  "source": "Tang, Peters and Bowers (2012), Opt. Express 20, 11529, Fig. 4, TE, doi:10.1364/OE.20.011529"
+}

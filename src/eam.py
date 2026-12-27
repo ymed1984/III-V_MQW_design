@@ -171,7 +171,7 @@ def absorption_spectrum(
 def track_states(previous, current, dz, diagnostics):
     """Record a one-to-one maximum-overlap assignment between adjacent fields."""
     for species, vectors in current.items():
-        overlap = (previous[species] @ vectors.T * dz) ** 2
+        overlap = np.abs(previous[species].conj() @ vectors.T * dz) ** 2
         old, new = linear_sum_assignment(-overlap)
         for a, b in zip(old, new):
             diagnostics[species][b].update(

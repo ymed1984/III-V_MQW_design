@@ -27,6 +27,7 @@ from scipy.sparse.linalg import ArpackNoConvergence, eigsh
 from BasicMQWDesign import (
     HBAR2_OVER_2M0_EV_NM2,
     DesignDict,
+    Layer,
     Material,
     build_stack,
     strain_shifts_001,
@@ -53,8 +54,10 @@ class MQWProfile:
     mhh_xy: np.ndarray
     mlh_xy: np.ndarray
     gamma2: np.ndarray
+    eps_static: np.ndarray
     total_nm: float
     active_nm: float
+    sch_layers: tuple[Layer, Layer] | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +144,7 @@ def _lowest_eigenpairs(hamiltonian, n_states: int, sigma_eV: float = 0.0) -> tup
 
 def build_profile_from_design(
     design: DesignDict, dz_nm: float = 0.10, *, outer_barrier_nm: float | None = None,
+    sch: tuple[Material, float] | None = None,
 ) -> MQWProfile:
     if dz_nm <= 0:
         raise ValueError("dz_nm must be positive")
@@ -154,6 +158,18 @@ def build_profile_from_design(
         float(design["barrier_nm"]),
         outer_barrier_nm=outer_barrier_nm,
     )
+    # Positive z runs from the n-side SCH towards the p-side SCH.
+    sch_layers = None
+    if sch is not None:
+        sch_layers = (sch, sch)
+    elif "sch" in design:
+        spec = design["sch"]
+        material = material_from_dict(spec["material"])
+        sch_layers = ((material, spec["n_nm"]), (material, spec["p_nm"]))
+    if sch_layers is not None:
+        if any(not np.isfinite(t) or t <= 0 for _, t in sch_layers):
+            raise ValueError("SCH thickness must be finite and positive")
+        stack = [sch_layers[0], *stack, sch_layers[1]]
     total_nm = sum(thickness for _, thickness in stack)
     n = int(np.ceil(total_nm / dz_nm)) + 1
     edges = np.linspace(-total_nm / 2.0, total_nm / 2.0, n)
@@ -170,7 +186,10 @@ def build_profile_from_design(
         else:
             mask = (z_nm >= cursor) & (z_nm < right)
         materials.extend([mat] * int(np.count_nonzero(mask)))
-        layer_kind[mask] = "well" if mat.name == well.name else "barrier"
+        if sch_layers is not None and index in (0, len(stack) - 1):
+            layer_kind[mask] = "sch"
+        else:
+            layer_kind[mask] = "well" if mat is well else "barrier"
         cursor = right
 
     if len(materials) != len(z_nm):
@@ -212,8 +231,10 @@ def build_profile_from_design(
         mhh_xy=mhh_xy,
         mlh_xy=mlh_xy,
         gamma2=gamma2,
+        eps_static=np.array([mat.eps_static for mat in materials]),
         total_nm=total_nm,
         active_nm=float(design["wells"]) * float(design["well_nm"]),
+        sch_layers=sch_layers,
     )
 
 

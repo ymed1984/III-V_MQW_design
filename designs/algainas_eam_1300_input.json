@@ -1,0 +1,17 @@
+{
+  "family": "algainas",
+  "eg_bowing_c0_eV": -1.17065313,
+  "wells": 12,
+  "well_nm": 9.0,
+  "barrier_nm": 6.0,
+  "well": {"x_Al": 0.187, "y_Ga": 0.2409},
+  "barrier": {"x_Al": 0.290, "y_Ga": 0.2412},
+  "sch": {"n_nm": 75.0, "p_nm": 150.0, "x_Al": 0.283, "y_Ga": 0.1831},
+  "device": {
+    "gamma_wells": 0.24,
+    "length_um": 100,
+    "common_loss_db": 0.0,
+    "input_coupling_loss_db": 0.0,
+    "output_coupling_loss_db": 0.0
+  }
+}

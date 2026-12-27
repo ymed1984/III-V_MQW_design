@@ -332,9 +332,15 @@ def make_ingaasp(
 
 
 def make_algainas(
-    x_Al: float, strain_target: Optional[float] = 0.0, y_Ga: Optional[float] = None
+    x_Al: float,
+    strain_target: Optional[float] = 0.0,
+    y_Ga: Optional[float] = None,
+    *,
+    eg_bowing_c0_eV: float = 0.0,
 ) -> Material:
-    """Create Al_x Ga_y In_{1-x-y} As; solve y_Ga from target strain if omitted."""
+    """Create Al_x Ga_y In_z As with optional C0*x*y*z surface bowing at 300 K."""
+    if type(eg_bowing_c0_eV) not in (float, int) or not math.isfinite(eg_bowing_c0_eV):
+        raise ValueError("eg_bowing_c0_eV must be a finite number")
     if not (0.0 <= x_Al <= 1.0):
         raise ValueError("x_Al must be in [0, 1]")
     if y_Ga is None:
@@ -368,11 +374,17 @@ def make_algainas(
         - b_InAlAs * z_In * x_Al
         - b_AlGaAs * x_Al * y_Ga
     )
+    note = "AlGaInAs interpolated with simple pairwise Gamma-gap bowing"
+    if eg_bowing_c0_eV:
+        # Yong et al., Appl. Phys. B 99 (2010), Eq. (6d). C0 uses our gap baseline.
+        delta_eg = eg_bowing_c0_eV * x_Al * y_Ga * z_In
+        eg_bowed += delta_eg
+        note += f" plus C0*x_Al*y_Ga*z_In ({delta_eg:+.8g} eV)"
     mat = Material(
         **{
             **asdict(mat),
             "Eg_eV": eg_bowed,
-            "source_note": "AlGaInAs interpolated with simple pairwise Gamma-gap bowing",
+            "source_note": note,
         }
     )
     return mat
@@ -574,6 +586,7 @@ def _family_materials(
     x_Ga_barrier: Optional[float] = None,
     y_Ga_well: Optional[float] = None,
     y_Ga_barrier: Optional[float] = None,
+    eg_bowing_c0_eV: float = 0.0,
 ) -> tuple[Material, Material, float]:
     defaults = FAMILY_DEFAULTS[family]
     resolved_well_strain = defaults.well_strain if well_strain is None else well_strain
@@ -587,11 +600,13 @@ def _family_materials(
             x_Al=defaults.well_composition if al_well is None else al_well,
             strain_target=None if y_Ga_well is not None else resolved_well_strain,
             y_Ga=y_Ga_well,
+            eg_bowing_c0_eV=eg_bowing_c0_eV,
         )
         barrier = make_algainas(
             x_Al=defaults.barrier_composition if al_barrier is None else al_barrier,
             strain_target=None if y_Ga_barrier is not None else resolved_barrier_strain,
             y_Ga=y_Ga_barrier,
+            eg_bowing_c0_eV=eg_bowing_c0_eV,
         )
         return well, barrier, qc
 
@@ -622,6 +637,20 @@ def _with_eg_offset(material: Material, eg_offset_eV: float) -> Material:
     )
 
 
+def _sch_design(sch: dict[str, float], eg_bowing_c0_eV: float) -> dict[str, Any]:
+    """Resolve the common AlGaInAs SCH alloy and the thickness on each side."""
+    if not isinstance(sch, dict) or set(sch) != {"n_nm", "p_nm", "x_Al", "y_Ga"}:
+        raise ValueError("sch requires n_nm, p_nm, x_Al and y_Ga")
+    if any(type(v) not in (float, int) or not math.isfinite(v) for v in sch.values()):
+        raise ValueError("SCH thicknesses and fractions must be finite numbers")
+    if min(sch["n_nm"], sch["p_nm"]) <= 0:
+        raise ValueError("SCH thicknesses must be positive")
+    material = make_algainas(
+        sch["x_Al"], y_Ga=sch["y_Ga"], eg_bowing_c0_eV=eg_bowing_c0_eV
+    )
+    return {"n_nm": sch["n_nm"], "p_nm": sch["p_nm"], "material": asdict(material)}
+
+
 def design_default(
     family: DesignFamily = "ingaasp",
     wells: int = 5,
@@ -640,10 +669,14 @@ def design_default(
     x_Ga_barrier: Optional[float] = None,
     y_Ga_well: Optional[float] = None,
     y_Ga_barrier: Optional[float] = None,
+    sch: dict[str, float] | None = None,
+    eg_bowing_c0_eV: float = 0.0,
 ) -> DesignDict:
     """Return a default O-band SOA MQW design candidate."""
     if family not in FAMILY_DEFAULTS:
         raise ValueError("family must be 'algainas' or 'ingaasp'")
+    if family != "algainas" and eg_bowing_c0_eV != 0:
+        raise ValueError("eg_bowing_c0_eV is only supported for AlGaInAs designs")
 
     well, barrier, qc = _family_materials(
         family=family,
@@ -658,12 +691,13 @@ def design_default(
         x_Ga_barrier=x_Ga_barrier,
         y_Ga_well=y_Ga_well,
         y_Ga_barrier=y_Ga_barrier,
+        eg_bowing_c0_eV=eg_bowing_c0_eV,
     )
     well = _with_eg_offset(well, eg_offset_well_eV)
     barrier = _with_eg_offset(barrier, eg_offset_barrier_eV)
     stack = build_stack(well, barrier, wells, well_nm, barrier_nm)
     tr = transition_estimate(well, barrier, well_nm, barrier_nm, qc)
-    return {
+    design = {
         "family": family,
         "wells": wells,
         "well_nm": well_nm,
@@ -682,24 +716,27 @@ def design_default(
             abs(strain_parallel(barrier))
         ),
     }
+    if family == "algainas":
+        design["eg_bowing_c0_eV"] = eg_bowing_c0_eV
+    if sch is not None:
+        design["sch"] = _sch_design(sch, eg_bowing_c0_eV)
+    return design
 
 
-def _lum_material_struct(mat: MaterialDict) -> str:
+def _lum_material_struct(name: str, mat: MaterialDict) -> str:
     if mat["family"] == "AlGaInAs":
-        return (
-            "struct; "
-            f"database_material='Al_{{x}}Ga_{{y}}In_{{1-x-y}}As'; "
-            f"x={mat['x_Al']:.8f}; y={mat['y_Ga']:.8f};"
-        )
-    if mat["family"] == "InGaAsP":
+        alloy = "Al_{x}Ga_{y}In_{1-x-y}As"
+        x, y = mat["x_Al"], mat["y_Ga"]
+    elif mat["family"] == "InGaAsP":
         # Lumerical docs use In_xGa_{1-x}As_yP_{1-y}; our x_Ga -> x_In = 1-x_Ga.
-        x_in = 1.0 - float(mat["x_Ga"])
-        return (
-            "struct; "
-            f"database_material='In_{{x}}Ga_{{1-x}}As_{{y}}P_{{1-y}}'; "
-            f"x={x_in:.8f}; y={mat['y_As']:.8f};"
-        )
-    raise ValueError(f"Unsupported family for Lumerical export: {mat['family']}")
+        alloy = "In_{x}Ga_{1-x}As_{y}P_{1-y}"
+        x, y = 1.0 - float(mat["x_Ga"]), mat["y_As"]
+    else:
+        raise ValueError(f"Unsupported family for Lumerical export: {mat['family']}")
+    return (
+        f"{name} = struct; {name}.database_material = '{alloy}'; "
+        f"{name}.x = {x:.8f}; {name}.y = {y:.8f};"
+    )
 
 
 def _lumerical_stack_arrays(
@@ -720,6 +757,12 @@ def _lumerical_stack_arrays(
         strains.append(float(transition[strain_key]["eps_parallel"]))
         materials.append("well_mat" if is_well else "barrier_mat")
 
+    if "sch" in design:
+        sch = design["sch"]
+        eps = strain_parallel(Material(**sch["material"]))
+        layers = [sch["n_nm"], *layers, sch["p_nm"]]
+        strains = [eps, *strains, eps]
+        materials = ["sch_mat", *materials, "sch_mat"]
     return layers, strains, materials
 
 
@@ -740,13 +783,25 @@ def write_lumerical_lsf(design: DesignDict, path: str | Path) -> Path:
     lengths_lsf = "; ".join(f"{t:.9g}e-9" for t in layers)
     strains_lsf = "; ".join(f"{e:.9g}" for e in strains)
     materials_lsf = "; ".join(materials)
+    definitions = [
+        _lum_material_struct("well_mat", well),
+        _lum_material_struct("barrier_mat", barrier),
+    ]
+    if "sch" in design:
+        definitions.append(_lum_material_struct("sch_mat", design["sch"]["material"]))
+    if design.get("eg_bowing_c0_eV"):
+        definitions.insert(
+            0,
+            f"# Python Eg uses C0 = {design['eg_bowing_c0_eV']:g} eV. "
+            "The database materials below use Lumerical's own gap model.",
+        )
+    material_definitions = "\n".join(definitions)
     text = f"""# Generated by BasicMQWDesign.py
 # Family: {design["family"]}, wells: {wells}, well={well_nm} nm, barrier={barrier_nm} nm
 # Estimated e1-hh1 transition: {design["transition"]["lambda_transition_hh_um"]:.4f} um
 # Sign convention: negative strain = compressive.
 
-well_mat = {_lum_material_struct(well)};
-barrier_mat = {_lum_material_struct(barrier)};
+{material_definitions}
 
 stack = struct;
 stack.length = [{lengths_lsf}];
@@ -795,6 +850,8 @@ def load_design_json(path: str | Path) -> DesignDict:
     missing = _DESIGN_REQUIRED_KEYS - raw.keys()
     if missing:
         raise ValueError(f"design JSON missing required keys: {sorted(missing)}")
+    if "device" in raw:
+        _validate_device(raw["device"])
     return raw
 
 
@@ -802,12 +859,13 @@ def load_design_json(path: str | Path) -> DesignDict:
 
 _DESIGN_INPUT_TOPLEVEL = {
     "family", "wells", "well_nm", "barrier_nm",
-    "qc", "eg_offset_well_eV", "eg_offset_barrier_eV",
-    "well", "barrier",
+    "qc", "eg_bowing_c0_eV", "eg_offset_well_eV", "eg_offset_barrier_eV",
+    "well", "barrier", "sch", "device",
 }
 
 _INGAASP_COMP_KEYS = {"y_As", "x_Ga", "strain"}
 _ALGAINAS_COMP_KEYS = {"x_Al", "y_Ga", "strain"}
+DEVICE_LOSS_KEYS = ("common_loss_db", "input_coupling_loss_db", "output_coupling_loss_db")
 
 
 def _parse_layer_block(
@@ -824,7 +882,13 @@ def _parse_layer_block(
 
 
 def load_design_input(path: str | Path) -> dict[str, Any]:
-    """Load a design-input JSON and return kwargs for *design_default*.
+    """Load the material and geometry kwargs for *design_default*."""
+    structure, _ = load_design_input_sections(path)
+    return structure
+
+
+def load_design_input_sections(path: str | Path) -> tuple[dict[str, Any], dict[str, float]]:
+    """Read the MQW structure and optional optical device parameters.
 
     The JSON schema uses structured well/barrier blocks with explicit
     composition variables.  See docs/design_input.md for the full schema.
@@ -839,7 +903,7 @@ def load_design_input(path: str | Path) -> dict[str, Any]:
 
     family: str = raw.get("family", "ingaasp")
     kwargs: dict[str, Any] = {"family": family}
-    for key in ("wells", "well_nm", "barrier_nm", "qc",
+    for key in ("wells", "well_nm", "barrier_nm", "qc", "sch", "eg_bowing_c0_eV",
                 "eg_offset_well_eV", "eg_offset_barrier_eV"):
         if key in raw:
             kwargs[key] = raw[key]
@@ -868,7 +932,25 @@ def load_design_input(path: str | Path) -> dict[str, Any]:
             if parsed.get("strain") is not None:
                 kwargs[f"{label}_strain"] = parsed["strain"]
 
-    return kwargs
+    device = raw.get("device", {})
+    _validate_device(device)
+    return kwargs, device
+
+
+def _validate_device(device: dict[str, float]) -> None:
+    allowed = {"gamma_wells", "length_um", *DEVICE_LOSS_KEYS}
+    if not isinstance(device, dict) or device.keys() - allowed:
+        raise ValueError(f"design_input.device accepts {', '.join(sorted(allowed))}")
+    for key, value in device.items():
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError(f"design_input.device.{key} must be a finite number")
+        if key in DEVICE_LOSS_KEYS:
+            if value < 0:
+                raise ValueError(f"design_input.device.{key} must be nonnegative")
+        elif value <= 0:
+            raise ValueError(f"design_input.device.{key} must be positive")
+    if device.get("gamma_wells", 0) > 1:
+        raise ValueError("design_input.device.gamma_wells must be in (0, 1]")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -921,6 +1003,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="As fraction y in In_1-xGa_xAs_yP_1-y barrier",
     )
     ap.add_argument(
+        "--eg-bowing-c0-eV",
+        type=float,
+        help="AlGaInAs coefficient in +C0*x_Al*y_Ga*z_In [eV], overrides design input",
+    )
+    ap.add_argument(
         "--eg-offset-well-eV",
         type=float,
         default=0.0,
@@ -964,8 +1051,12 @@ def format_summary(design: DesignDict, json_path: Path, lsf_path: Path) -> str:
 def main(argv: Optional[list[str]] = None) -> None:
     args = build_arg_parser().parse_args(argv)
     if args.design_input is not None:
-        input_kwargs = load_design_input(args.design_input)
+        input_kwargs, device = load_design_input_sections(args.design_input)
+        if args.eg_bowing_c0_eV is not None:
+            input_kwargs["eg_bowing_c0_eV"] = args.eg_bowing_c0_eV
         design = design_default(**input_kwargs)
+        if device:
+            design["device"] = device
     else:
         design = design_default(
             args.family,
@@ -979,6 +1070,7 @@ def main(argv: Optional[list[str]] = None) -> None:
             al_barrier=args.al_barrier,
             as_well=args.as_well,
             as_barrier=args.as_barrier,
+            eg_bowing_c0_eV=args.eg_bowing_c0_eV or 0.0,
             eg_offset_well_eV=args.eg_offset_well_eV,
             eg_offset_barrier_eV=args.eg_offset_barrier_eV,
         )

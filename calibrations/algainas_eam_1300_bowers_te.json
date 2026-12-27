@@ -1,0 +1,23 @@
+{
+  "source": "Tang, Peters and Bowers (2012), Opt. Express 20, 11529, Fig. 4, TE 1300 nm, doi:10.1364/OE.20.011529",
+  "scale_cm": 302528.4142110737,
+  "field_min_kv_cm": 33.03326629409914,
+  "field_max_kv_cm": 169.81875091524165,
+  "wavelength_nm": 1300,
+  "polarization": "TE",
+  "solver": "open",
+  "exciton_model": "variational",
+  "gamma_wells": 0.24,
+  "length_um": 100,
+  "reference_offset_dB": 4.9394044793238585,
+  "fit_voltages_V": [
+    -1.0,
+    -2.0,
+    -3.0,
+    -4.0,
+    -5.0
+  ],
+  "reference_voltage_V": 0,
+  "check_count": 71,
+  "check_IL_rmse_dB": 4.388056767414361
+}

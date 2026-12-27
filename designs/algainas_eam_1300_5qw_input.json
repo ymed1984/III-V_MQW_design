@@ -1,0 +1,15 @@
+{
+  "family": "algainas",
+  "wells": 5,
+  "well_nm": 5.5,
+  "barrier_nm": 10.0,
+  "well": {"x_Al": 0.1566, "strain": -0.01},
+  "barrier": {"x_Al": 0.30, "strain": 0.004120991040122429},
+  "device": {
+    "gamma_wells": 0.05,
+    "length_um": 100,
+    "common_loss_db": 0.0,
+    "input_coupling_loss_db": 0.0,
+    "output_coupling_loss_db": 0.0
+  }
+}
